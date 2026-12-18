@@ -122,9 +122,9 @@
     o = o || {};
     try {
       const ctx = A.ctx, t = (o.t !== undefined ? o.t : now()) + (o.dly || 0);
-      let idx = (Math.random() * arr.length) | 0;
-      if (arr.length > 1 && idx === A._smpLast[key]) idx = (idx + 1 + ((Math.random() * (arr.length - 1)) | 0)) % arr.length;
-      A._smpLast[key] = idx;
+      let idx;
+      if (o.idx !== undefined) idx = (((o.idx | 0) % arr.length) + arr.length) % arr.length;
+      else { idx = (Math.random() * arr.length) | 0; if (arr.length > 1 && idx === A._smpLast[key]) idx = (idx + 1 + ((Math.random() * (arr.length - 1)) | 0)) % arr.length; A._smpLast[key] = idx; }
       const buf = arr[idx], src = ctx.createBufferSource(); src.buffer = buf;
       const rate = clamp((o.pitch || 1) * (1 + rand(-1, 1) * (o.pr !== undefined ? o.pr : 0.035)), 0.25, 4);
       src.playbackRate.value = rate;
@@ -211,7 +211,7 @@
       A.buses = { mix, dry, wide, impactIn, punchIn, music: musicGain, musicHp, musicGain, musicDuck, amb: ambHp, ambGain, ambDuck, masterGain, convolver, revReturn, revDuck };
       A.master = masterGain; A.sfxBus = dry; A.musicBus = musicGain; A.ambBus = ambHp;
       A.started = true;
-      try { initSamples(ctx); } catch (e) { }
+      try { initSamples(ctx); if (A.samplesReady && A.samplesReady.then) A.samplesReady.then(() => { try { ensureAmbLoops(); } catch (e) { } }); } catch (e) { }
       if (!A.offline) { startAmbience(); scheduleMusic(); }
     } catch (e) { console.warn('audio init failed', e); A.disabled = true; }
   };
@@ -329,12 +329,23 @@
     smp("hit_soft_h", { gain: (heavy ? 0.76 : 0.54) * gm, pitch: heavy ? 0.88 : 1.0, pr: 0.05, dly, pan, panR: 0.1, bus: "P", dur: 0.36, fade: 0.10 });
     if (crit) smp("hit_metal_l", { gain: 0.36 * gm, pitch: 1.18, pr: 0.06, dly: dly + 0.012, pan: pan + 0.16, bus: "D" });
     else if (!heavy) smp("hit_punch_m", { gain: 0.36 * gm, pitch: 1.1, pr: 0.06, dly: dly + 0.008, pan: pan - 0.1, bus: "D" });
-    if (heavy) smp("hit_plate_h", { gain: 0.56 * gm, pitch: 0.9, pr: 0.04, dly: dly + 0.004, pan, bus: "I", dur: 0.42, fade: 0.12 });
+    if (heavy) {
+      smp("hit_plate_h", { gain: 0.56 * gm, pitch: 0.9, pr: 0.04, dly: dly + 0.004, pan, bus: "I", dur: 0.42, fade: 0.12 });
+      smp('crack_wood', { gain: 0.5 * gm, pitch: 0.95, pr: 0.05, dly: dly + 0.004, pan: pan - 0.08, bus: 'I', dur: 0.4, fade: 0.14 });
+      smp('crunch_bone', { gain: 0.3 * gm, pitch: 0.88, pr: 0.06, dly: dly + 0.008, pan: pan + 0.1, bus: 'D', dur: 0.36, fade: 0.12 });
+    } else if (crit) smp('crunch_bone', { gain: 0.34 * gm, pitch: 1.1, pr: 0.06, dly: dly + 0.006, pan: pan + 0.1, bus: 'D', dur: 0.3, fade: 0.1 });
   }
 
   function pluck(semi, gain, when, dur) {
     if (!A.ctx || !A.buses) return;
     const t0 = when || now(), f = mtof(semi);
+    // 真实古筝（Dan Tranh 越南筝）采样：取最近音高移调演奏；未解码完成时自动退回合成拨弦
+    if (A.zither && A.zither.length) {
+      let best = A.zither[0], bd = 1e9;
+      for (const z of A.zither) { const d = Math.abs(Math.log(f / z.hz)); if (d < bd) { bd = d; best = z; } }
+      const dd = dur || 1.4;
+      if (smp(best.key, { idx: best.idx, t: t0, gain: gain * 1.75, pitch: f / best.hz, pr: 0.006, bus: 'M', dur: Math.min(dd, 1.32), fade: Math.min(0.72, dd * 0.55), a: 0.002 })) return;
+    }
     for (let k = 0; k < 2; k++) {
       const osc = A.ctx.createOscillator(); osc.type = k === 0 ? 'triangle' : 'sine';
       osc.frequency.setValueAtTime(f * (k ? 2.003 : 0.994), t0); osc.frequency.exponentialRampToValueAtTime(f * (k ? 2 : 1), t0 + 0.045);
@@ -389,10 +400,22 @@
       for (let i = 0; i < 3; i++) ambGroups[i].gain.value = i === idx ? 1 : 0;
     } catch (e) { ambGroups = null; }
   }
+  let ambLoopsBuilt = false;
+  // 为三幕环境组接入真实录音循环（雨 / 风），解码完成后调用；缺失则保持纯合成环境
+  function ensureAmbLoops() {
+    if (!A.ctx || A.offline || !ambGroups || ambLoopsBuilt || !A.samples) return;
+    const map = [['amb_rain', 0.3], ['amb_wind', 0.34], ['amb_abyss', 0.3]]; let any = false;
+    for (let i = 0; i < 3; i++) {
+      const k = map[i][0]; if (!hasS(k)) continue; any = true;
+      try { const src = A.ctx.createBufferSource(), b = A.samples[k][0]; src.buffer = b; src.loop = true; const g = A.ctx.createGain(); g.gain.value = map[i][1] * (b.__norm || 1); src.connect(g); g.connect(ambGroups[i]); src.start(); } catch (e) { }
+    }
+    if (any) ambLoopsBuilt = true;
+  }
   A.setAmbience = function (act, area, instant) {
     A.ambAct = clamp(act | 0 || 1, 1, 3); if (area !== undefined) A.ambArea = area | 0;
     if (!A.ctx || A.offline) return;
     if (ambGroups) { for (let i = 0; i < 3; i++) { try { ambGroups[i].gain.setTargetAtTime(i === A.ambAct - 1 ? 1 : 0, now(), instant ? 0.06 : 0.55); } catch (e) { } } }
+    ensureAmbLoops();
   };
   function scheduleMusic() {
     if (A.musicTimer) clearTimeout(A.musicTimer);
@@ -477,6 +500,12 @@
     smp('swing_slice', { gain: 0.50 * prof.gain, pitch: P * (step === 3 ? 0.80 : step === 2 ? 1.12 : 1.04), pr: 0.05, pan: isFoe ? 0 : prof.pan, bus: 'W', dur: step === 3 ? 0.42 : 0.30, fade: 0.10 });
     if (step === 3) smp('swing_slice', { gain: 0.44, pitch: P * 0.70, dly: 0.055, pan: -0.16, bus: 'W', dur: 0.5, fade: 0.14 });
     if (step >= 1 && !isFoe) smp('cloth', { gain: 0.34, pitch: 1.05 + 0.08 * step, pr: 0.06, dly: 0.01, pan: -prof.pan, bus: 'W', dur: 0.22, fade: 0.08 });
+    // 真实挥砍破风（OGA swishes / melee）：轻段轻 swish、重段重挥 + 剑鸣
+    {
+      const swKey = step === 3 ? 'melee_heavy' : (step === 2 ? 'swish_heavy' : 'swish_light');
+      smp(swKey, { gain: (step === 3 ? 0.8 : 0.62) * prof.gain, pitch: P * (step === 3 ? 0.78 : step === 2 ? 1.06 : 1.0), pr: 0.05, pan: isFoe ? 0 : prof.pan, bus: 'W', dur: step === 3 ? 0.55 : 0.24, fade: 0.08 });
+      if (step === 2 || step === 3) smp('swing_shing', { gain: (step === 3 ? 0.44 : 0.32) * prof.gain, pitch: P * (step === 3 ? 0.86 : 1.02), pr: 0.05, dly: 0.02, pan: 0.14, bus: 'D', dur: 0.45, fade: 0.2 });
+    }
     playLayers(L);
   };
 
@@ -497,6 +526,8 @@
     smp('draw_knife', { gain: 1.05, pitch: 1.22, pr: 0.05, dly: 0.03, pan: 0.16, bus: 'W', dur: 0.24, fade: 0.08 });
     smp('hit_metal_l', { gain: 0.58, pitch: 1.16, pr: 0.05, dly: 0.052, pan: -0.12, bus: 'D' });
     smp('hit_punch_m', { gain: 0.55, dly: 0.052, bus: 'I' });
+    smp('unsheathe', { gain: 0.85, pitch: 1.05, pr: 0.04, dly: 0.012, pan: 0.12, bus: 'W', dur: 0.3, fade: 0.1 });
+    smp('clash', { gain: 0.55, pitch: 1.14, pr: 0.04, dly: 0.05, pan: -0.14, bus: 'D', dur: 0.45, fade: 0.18 });
   };
 
   A.slashBig = function () {
@@ -513,6 +544,8 @@
       { s: 'nP', ft: 'lowpass', f0: 240 * j, f1: 110 * j, sw: 0.22, q: 0.7, a: 0.050, h: 0, d: 0.220, g: 0.18, dly: 0.030, pan: -0.10, bus: 'D', prio: 2 },
     ]);
     smp('swing_slice', { gain: 0.92, pitch: 0.68 * j, pr: 0.04, bus: 'W', dur: 0.52, fade: 0.16 });
+    smp('melee_heavy', { gain: 0.8, pitch: 0.84, pr: 0.04, bus: 'W', dur: 0.55, fade: 0.14 });
+    smp('boom_sub', { gain: 0.5, bus: 'P', dly: 0.02, dur: 0.5, fade: 0.2 });
     smp('cloth', { gain: 0.55, pitch: 0.82, pr: 0.05, pan: -0.12, bus: 'W', dur: 0.34, fade: 0.12 });
     smp('hit_soft_m', { gain: 0.5, pitch: 0.9, dly: 0.02, bus: 'I' });
   };
@@ -656,6 +689,8 @@
     if (full) smp('hit_punch_m', { gain: 0.42 * qf, pitch: 0.94, pr: 0.05, dly: bd + 0.004, pan: 0.08, bus: 'I' });
     if (!skipWet) {
       smp('hit_glass_m', { gain: 0.46 * qf, pitch: 1.04, pr: 0.06, dly: bd + 0.006, pan: -0.14, bus: 'D', dur: 0.4, fade: 0.15 });
+      smp('splat_wet', { gain: 0.6 * qf, pitch: 1.0, pr: 0.06, dly: bd + 0.004, pan: 0.12, bus: 'D', dur: 0.5, fade: 0.18 });
+      smp('crunch_bone', { gain: 0.36 * qf, pitch: 0.92, pr: 0.06, dly: bd + 0.002, pan: -0.1, bus: 'D', dur: 0.32, fade: 0.1 });
       smp('hit_plate_m', { gain: 0.42 * qf, pitch: 1.0, pr: 0.05, dly: bd + 0.012, pan: 0.14, bus: 'D', dur: 0.34, fade: 0.1 });
     }
     pluck(12 + semis[idx % 8], 0.08, qt + 0.02, 0.9);
@@ -689,6 +724,8 @@
     smp('hit_punch_h', { gain: 0.72 * sg, pitch: 0.78, pr: 0.04, bus: 'P' });
     smp('hit_plate_h', { gain: 0.62 * sg, pitch: 0.85, pr: 0.05, bus: 'I', dur: 0.48, fade: 0.16 });
     if (p >= 0.9) smp('hit_mining', { gain: 0.44 * sg, pitch: 0.8, pr: 0.05, dly: 0.02, pan: -0.12, bus: 'D', dur: 0.62, fade: 0.2 });
+    smp('boom_sub', { gain: 0.82 * sg, pitch: 0.95, pr: 0.03, bus: 'P', dur: 0.68, fade: 0.24, dly: 0.01 });
+    smp('break_stone', { gain: (0.42 + 0.25 * clamp(p - 0.5, 0, 1)) * sg, pitch: 0.95, pr: 0.05, dly: 0.025, pan: 0.1, bus: 'D', dur: 0.85, fade: 0.28 });
     playLayers(L);
   };
   A.boom = function () {
@@ -722,6 +759,8 @@
         { s: 'nW', ft: 'highpass', f0: 4500, a: 0.001, h: 0, d: 0.090, g: 0.20, bus: 'D', prio: 2 },
       ]);
       smp('hit_metal_h', { gain: 0.88, pitch: 0.95, pr: 0.04, bus: 'D' });
+      smp('clash', { gain: 0.9, pitch: 0.84, pr: 0.04, bus: 'D', dur: 0.6, fade: 0.22 });
+      smp('crack_wood', { gain: 0.5, pitch: 1.05, pr: 0.05, dly: 0.012, pan: 0.12, bus: 'D', dur: 0.4, fade: 0.14 });
       smp('hit_glass_m', { gain: 0.58, pitch: 0.9, pr: 0.05, dly: 0.02, pan: 0.15, bus: 'D', dur: 0.42, fade: 0.16 });
       smp('hit_plate_h', { gain: 0.62, pitch: 1.05, pr: 0.04, dly: 0.004, bus: 'I', dur: 0.42, fade: 0.12 });
       smp('hit_punch_m', { gain: 0.5, pitch: 0.95, dly: 0.004, bus: 'I' });
@@ -736,6 +775,7 @@
         { s: 'nP', ft: 'lowpass', f0: 800, f1: 200, sw: 0.10, q: 0.7, a: 0.002, h: 0, d: 0.100, g: 0.12, bus: 'D', prio: 1 },
       ]);
       smp('hit_metal_l', { gain: 0.82, pitch: 1.0, pr: 0.07, bus: 'D' });
+      smp('clash', { gain: 0.78, pitch: 1.06, pr: 0.05, bus: 'D', dur: 0.45, fade: 0.18 });
       smp('hit_metal_m', { gain: 0.5, pitch: 1.16, pr: 0.05, dly: 0.004, pan: -0.12, bus: 'W' });
       smp('hit_punch_m', { gain: 0.34, pitch: 1.02, bus: 'I' });
     }
@@ -814,6 +854,8 @@
     ]);
     smp('hit_soft_h', { gain: 0.95, pitch: 0.64, pr: 0.03, bus: 'P', dur: 0.6, fade: 0.25 });
     smp('creak', { gain: 0.85, pitch: 0.52, pr: 0.04, dly: 0.02, pan: -0.15, bus: 'W', dur: 1.0, fade: 0.35 });
+    if (A._bossType === 'tiger') { smp('tiger_roar', { gain: 0.86, pitch: 1.0, pr: 0.02, bus: 'W', dur: 1.8, fade: 0.55 }); smp('beast_growl', { gain: 0.5, pitch: 0.8, dly: 0.03, bus: 'W', dur: 1.4, fade: 0.5 }); }
+    else { smp('monster_roar', { gain: 0.6, pitch: 0.8, pr: 0.04, bus: 'W', dur: 0.92, fade: 0.3 }); smp('beast_growl', { gain: 0.5, pitch: 0.85, dly: 0.03, pr: 0.03, bus: 'W', dur: 1.4, fade: 0.5 }); }
   };
   A.dragonRoar = function () {
     if (!ready() || !throttle('dragonRoar', 150)) return; A._pm = 1.3;
@@ -828,6 +870,8 @@
     ]);
     smp('hit_soft_h', { gain: 0.8, pitch: 0.7, pr: 0.04, bus: 'P', dur: 0.5, fade: 0.2 });
     smp('creak', { gain: 0.8, pitch: 0.6, pr: 0.05, dly: 0.03, pan: 0.15, bus: 'W', dur: 0.95, fade: 0.3 });
+    smp('dragon_call', { gain: 0.78, pitch: 0.9, pr: 0.03, bus: 'W', dur: 1.55, fade: 0.5 });
+    smp('beast_growl', { gain: 0.42, pitch: 0.72, pr: 0.03, dly: 0.04, bus: 'W', dur: 1.4, fade: 0.5 });
   };
   A.gateOpen = function () {
     if (!ready()) return; A._pm = 1.3;
@@ -1005,7 +1049,10 @@
     const hid = (hero && HERO[hero] && hero !== 'foe') ? hero : (A._ultHero || A.heroId || 'wuming');
     A._ultHero = hid; A._ultIdx = 0; A._lastUltAt = now(); armDuck(); A._pm = hid === 'qingfeng' ? 2.1 : hid === 'tiebi' ? 1.5 : 1.8;
     const t = now();
-    if (hid === 'qingfeng') {
+
+    if (hid === 'tiebi') { smp('war_drum', { gain: 0.74, pitch: 0.86, bus: 'W', dur: 1.4, fade: 0.5 }); smp('boom_sub', { gain: 0.64, bus: 'P', dur: 0.6, fade: 0.2 }); }
+    else if (hid === 'qingfeng') { smp('bell', { gain: 0.34, pitch: 1.9, pr: 0.02, dly: 0.03, pan: 0.15, bus: 'W', dur: 1.3, fade: 0.5 }); }
+    else { smp('unsheathe', { gain: 0.85, pitch: 0.95, pr: 0.03, dly: 0.02, bus: 'W', dur: 0.42, fade: 0.14 }); }    if (hid === 'qingfeng') {
       playLayers([
         { s: 'nP', ft: 'bandpass', f0: 500, f1: 3600, sw: 0.55, q: 1.2, a: 0.180, h: 0.080, d: 0.700, g: 0.26, pan: -0.12, bus: 'W', prio: 0 },
         { s: 'nP', ft: 'bandpass', f0: 700, f1: 4400, sw: 0.48, q: 1.3, a: 0.180, h: 0.060, d: 0.600, g: 0.18, dly: 0.070, pan: 0.22, bus: 'W', prio: 1 },
@@ -1134,6 +1181,9 @@
       smp('hit_soft_h', { gain: 0.82, pitch: 0.84, pr: 0.03, bus: 'P', dur: 0.5, fade: 0.18 });
       smp('hit_bell', { gain: 0.5, pitch: 2.0, pr: 0.02, dly: 0.04, pan: -0.2, bus: 'W', dur: 1.4, fade: 0.55 });
       smp('paper_rustle', { gain: 0.55, pitch: 1.2, pr: 0.05, dly: 0.02, pan: -0.1, bus: 'W', dur: 0.36, fade: 0.14 });
+      smp('bell', { gain: 0.44, pitch: 2.0, pr: 0.02, dly: 0.05, pan: -0.15, bus: 'W', dur: 1.2, fade: 0.5 });
+      smp('boom_sub', { gain: 0.62, bus: 'P', dur: 0.6, fade: 0.22, dly: 0.01 });
+      smp('crack_wood', { gain: 0.42, pitch: 1.1, pr: 0.05, bus: 'D', dur: 0.4, fade: 0.14 });
       const pt = [1, 1.06, 1.12, 1.19, 1.26, 1.34, 1.41, 1.5, 1.59, 1.68];
       for (let i = 0; i < 10; i++) L.push({ s: 'nW', ft: 'highpass', f0: 4200, f1: Math.min(9000, 7600 * pt[i]), sw: 0.07, q: 3, a: 0.001, h: 0.004, d: 0.070, g: 0.045, dly: 0.015 + 0.022 * i, pan: (i % 2 ? 0.5 : -0.5), bus: 'D', prio: 2 });
     } else if (hid === 'tiebi') {
@@ -1157,6 +1207,9 @@
       smp('hit_punch_h', { gain: 0.78, pitch: 0.72, pr: 0.04, bus: 'P' });
       smp('hit_plate_h', { gain: 0.66, pitch: 0.7, pr: 0.04, dly: 0.01, bus: 'I', dur: 0.65, fade: 0.22 });
       smp('hit_mining', { gain: 0.5, pitch: 0.72, pr: 0.04, dly: 0.32, pan: 0.15, bus: 'D', dur: 0.6, fade: 0.22 });
+      smp('war_drum', { gain: 0.9, pitch: 0.9, bus: 'W', dur: 1.4, fade: 0.55 });
+      smp('boom_sub', { gain: 0.95, bus: 'P', dur: 0.7, fade: 0.26 });
+      smp('quake_shake', { gain: 0.72, pr: 0.03, dly: 0.02, bus: 'D', dur: 1.7, fade: 0.6 });
       smp('hit_soft_h', { gain: 0.74, pitch: 0.72, pr: 0.03, dly: 0.42, bus: 'P', dur: 0.55, fade: 0.2 });
       for (let i = 0; i < 8; i++) A.pillarSpawn(i, { gain: 0.75 });
       return;
@@ -1181,6 +1234,9 @@
       smp('hit_plate_h', { gain: 0.58, pitch: 0.84, pr: 0.04, dly: 0.006, pan: -0.1, bus: 'I', dur: 0.55, fade: 0.2 });
       smp('hit_glass_m', { gain: 0.5, pitch: 0.86, pr: 0.05, dly: 0.03, pan: 0.15, bus: 'D', dur: 0.5, fade: 0.2 });
       smp('hit_bell', { gain: 0.42, pitch: 0.8, pr: 0.02, dly: 0.05, bus: 'W', dur: 2.0, fade: 0.75 });
+      smp('clash', { gain: 0.72, pitch: 0.9, pr: 0.03, dly: 0.02, bus: 'W', dur: 0.85, fade: 0.3 });
+      smp('unsheathe', { gain: 0.9, pitch: 1.0, pr: 0.03, dly: 0.01, bus: 'W', dur: 0.4, fade: 0.14 });
+      smp('boom_sub', { gain: 0.74, bus: 'P', dur: 0.62, fade: 0.22 });
       A.swordRain(8, { spread: 0.28, landing: 0.34, gain: 0.85, delay: 0.010 });
       return;
     }
@@ -1262,6 +1318,8 @@
     duckRev();
     smp('hit_soft_h', { gain: 0.92 * g, pitch: 0.66, pr: 0.03, bus: 'P', dur: 0.7, fade: 0.26 });
     smp('hit_mining', { gain: 0.55 * g, pitch: 0.7, pr: 0.05, dly: 0.02, pan: -0.15, bus: 'D', dur: 0.8, fade: 0.3 });
+    smp('quake_shake', { gain: 0.62 * g, pitch: 0.95, pr: 0.03, dly: 0.01, bus: 'D', dur: 1.5, fade: 0.6 });
+    smp('boom_sub', { gain: 0.64 * g, bus: 'P', dur: 0.65, fade: 0.24 });
     smp('hit_mining', { gain: 0.42 * g, pitch: 0.62, pr: 0.05, dly: 0.22, pan: 0.18, bus: 'D', dur: 0.7, fade: 0.28 });
   };
   // 墨柱破土（队列 34ms，最多 10 根）
@@ -1284,6 +1342,7 @@
     playLayers(L);
     if (q < 4) {
       smp('hit_mining', { gain: 0.62 * gm, pitch: 0.95 * p, pr: 0.05, dly, pan, bus: 'D', dur: 0.4, fade: 0.14 });
+      smp('break_stone', { gain: 0.46 * gm, pitch: 1.02 + (idx % 3) * 0.07, pr: 0.05, dly: dly + 0.008, pan, bus: 'D', dur: 0.55, fade: 0.2 });
       smp('hit_punch_m', { gain: 0.52 * gm, pitch: 0.9 * p, pr: 0.05, dly, bus: 'I' });
       if (q < 2) smp('hit_soft_h', { gain: 0.5 * gm, pitch: 0.85 * p, pr: 0.04, dly, bus: 'I', dur: 0.36, fade: 0.12 });
     }
@@ -1335,6 +1394,7 @@
   // =====================================================================
   function hasS(k) { return !!(A.samples && A.samples[k] && A.samples[k].length); }
   function pickS() { for (let i = 0; i < arguments.length; i++) { if (hasS(arguments[i])) return arguments[i]; } return null; }
+  A.zither = [{ key: 'zither', idx: 0, hz: 155.56 }, { key: 'zither', idx: 1, hz: 207.65 }, { key: 'zither', idx: 2, hz: 277.18 }, { key: 'zither', idx: 3, hz: 369.99 }, { key: 'zither', idx: 4, hz: 493.88 }]; // Dan Tranh：D#3 G#3 C#4 F#4 B4
 
   // 环境稀疏点缀（每 6~12 秒一次，按当前幕选择）
   A.ambientEvent = function () {
@@ -1357,11 +1417,11 @@
   };
 
   // Boss 战配乐状态 / 战鼓 / 二阶段转折
-  A.setBoss = function (on, phase) { A._boss = !!on; A._bossPhase = on ? (phase || 0) : 0; };
+  A.setBoss = function (on, phase, type) { A._boss = !!on; A._bossPhase = on ? (phase || 0) : 0; if (!on) A._bossType = ''; else if (type) A._bossType = type; };
   A.drum = function (vel, pitch, k) {
     if (!ready()) return; vel = vel === undefined ? 1 : vel; const p = pitch || 1;
-    const kd = pickS('taiko', 'war_drum');
-    if (kd) { smp(kd, { gain: 0.62 * vel, pitch: p * (1 + (k || 0) * 0.015), pr: 0.04, pan: (k ? (k % 2 ? 0.12 : -0.12) : 0), bus: 'M', dur: 0.9 }); return; }
+    const kd = pickS((k !== undefined && Math.abs(k) >= 2) ? 'war_drum' : 'taiko', 'taiko', 'war_drum');
+    if (kd) { smp(kd, { gain: (kd === 'war_drum' ? 0.78 : 0.68) * vel, pitch: p * (1 + (k || 0) * 0.015), pr: 0.04, pan: (k ? (k % 2 ? 0.12 : -0.12) : 0), bus: 'M', dur: kd === 'war_drum' ? 1.3 : 0.75, fade: 0.3 }); return; }
     playLayers([{ s: 'sine', f0: 104 * p, f1: 46 * p, sw: 0.075, a: 0.001, h: 0.02, d: 0.24, g: 0.5 * vel, bus: 'M', prio: 0 }, { s: 'nP', ft: 'lowpass', f0: 700 * p, f1: 130 * p, sw: 0.06, q: 0.8, a: 0.001, h: 0.012, d: 0.1, g: 0.3 * vel, bus: 'M', prio: 1 }]);
   };
   A.bossPhase = function (type) {
@@ -1389,7 +1449,7 @@
     const kg = pickS('gong'); if (kg) smp(kg, { gain: 0.62, pitch: 1.02, dly: 0.78, bus: 'W', dur: 2.2, fade: 1.0 });
   };
   A.bossSpawn = function (type, isMid) {
-    if (!ready()) return; const t = now();
+    if (!ready()) return; const t = now(); A._bossType = type || '';
     playLayers([
       { s: 'nP', ft: 'bandpass', f0: 200, f1: 2800, sw: 0.5, q: 1.3, a: 0.4, h: 0.02, d: 0.2, g: 0.18, bus: 'W', prio: 1 },
       { s: 'sine', f0: 96, f1: 40, sw: 0.25, a: 0.002, h: 0.04, d: 0.8, g: 0.56, dly: 0.42, bus: 'P', prio: 0 },
@@ -1418,6 +1478,8 @@
       { s: 'sine', f0: 84, f1: 60, sw: 0.3, a: 0.03, h: 0.03, d: 0.4, g: 0.26, bus: 'P', prio: 1 },
       { s: 'nW', ft: 'highpass', f0: 6000, a: 0.06, h: 0, d: 0.5, g: 0.04, dly: 0.08, bus: 'W', prio: 2 },
     ]);
+    smp('bell', { gain: 0.32, pitch: 1.62, pr: 0.02, dly: 0.03, pan: 0.12, bus: 'W', dur: 1.1, fade: 0.5 });
+    smp('woodblock', { gain: 0.3, pitch: 1.12, dly: 0.01, pan: -0.1, bus: 'W', dur: 0.22, fade: 0.08 });
   };
 
   // 低血量心跳（在游戏 updateHUD 中逐帧喂 dt 与 hp 比例）
@@ -1478,6 +1540,7 @@
       { s: 'nW', ft: 'highpass', f0: up ? 2600 : 4200, sw: 0.3, q: 0.7, a: up ? 0.28 : 0.02, h: 0.02, d: 0.28, g: 0.09, bus: 'D', prio: 1 },
     ]);
     if (hasS('paper_rustle')) smp('paper_rustle', { gain: 0.55, pitch: up ? 1.25 : 0.85, pr: 0.05, dly: 0.04, bus: 'W', dur: 0.45, fade: 0.18 });
+    smp('swish_heavy', { gain: 0.55, pitch: up ? 1.22 : 0.8, pr: 0.04, dly: 0.02, bus: 'W', dur: 0.3, fade: 0.1 });
     if (up) { pluck(12, 0.14, now() + 0.1, 1.8); pluck(19, 0.12, now() + 0.22, 1.8); }
   };
 
@@ -1505,6 +1568,8 @@
     ]);
     [12, 16, 19].forEach((sm, i) => { pluck(sm, 0.2, t + 0.05 + i * 0.075, 1.3); playLayers([{ s: 'tri', f0: mtof(sm), a: 0.003, h: 0, d: 0.8, g: 0.06, dly: 0.05 + i * 0.075, pan: (i % 2 ? 0.2 : -0.2), bus: 'W', prio: 1 }]); });
     if (hasS('paper_rustle')) smp('paper_rustle', { gain: 0.38, pitch: 1.2, dly: 0.02, bus: 'W', dur: 0.24, fade: 0.1 });
+    smp('stamp', { gain: 0.55, bus: 'P', dur: 0.5, fade: 0.16 });
+    smp('woodblock', { gain: 0.32, pitch: 1.18, dly: 0.015, pan: 0.12, bus: 'W', dur: 0.26, fade: 0.1 });
   };
 
   // 墨影留身（闪避取消普攻瞬间）
@@ -1516,6 +1581,7 @@
       { s: 'tri', f0: 520, f1: 300, sw: 0.12, a: 0.004, h: 0, d: 0.13, g: 0.05, bus: 'W', prio: 2 },
     ]);
     if (hasS('hit_glass_l')) smp('hit_glass_l', { gain: 0.26, pitch: 0.8, pan: 0.1, bus: 'D', dur: 0.24, fade: 0.1 });
+    smp('splat_wet', { gain: 0.36, pitch: 1.3, pr: 0.05, pan: 0.1, bus: 'D', dur: 0.3, fade: 0.12 });
   };
 
   // 腾空 / 重跃起跳
@@ -1529,6 +1595,7 @@
     ]);
     if (hasS('cloth')) smp('cloth', { gain: 0.5, pitch: 0.9, pan: -0.1, bus: 'W', dur: 0.3, fade: 0.1 });
     if (hasS('swing_slice')) smp('swing_slice', { gain: 0.42, pitch: 0.85, dly: 0.03, bus: 'W', dur: 0.28, fade: 0.1 });
+    smp('swish_heavy', { gain: 0.6, pitch: 0.86, pr: 0.05, dly: 0.01, bus: 'W', dur: 0.26, fade: 0.08 });
   };
 
   // 暂停 / 恢复
@@ -1560,6 +1627,8 @@
       { s: 'tri', f0: mtof(24), a: 0.003, h: 0, d: 0.7, g: 0.1, dly: 0.04, pan: -0.15, bus: 'W', prio: 1 },
       { s: 'tri', f0: mtof(31), a: 0.003, h: 0, d: 0.7, g: 0.09, dly: 0.12, pan: 0.15, bus: 'W', prio: 1 },
     ]);
+    smp('stamp', { gain: 0.6, bus: 'P', dur: 0.5, fade: 0.16 });
+    smp('woodblock', { gain: 0.42, pitch: 1.04, pr: 0.04, dly: 0.02, pan: -0.1, bus: 'W', dur: 0.3, fade: 0.12 });
   };
 
   // 斩落飞行墨弹（projectile cut）
@@ -1594,6 +1663,13 @@
     ]);
     [0, 4, 7, 12, 16].forEach((sm, i) => { pluck(sm, 0.24 - i * 0.02, t + 0.15 + i * 0.22, 2.8); playLayers([{ s: 'tri', f0: mtof(sm), a: 0.004, h: 0, d: 2.4, g: 0.05, dly: 0.18 + i * 0.22, bus: 'W', prio: 2 }]); });
     const kb = pickS('bell'); if (kb) smp(kb, { gain: 0.45, pitch: 0.9, dly: 0.05, bus: 'W', dur: 3.2, fade: 1.4 });
+  };
+
+  // 墨马踏阵（铁笔大招）：真实马蹄声 + 嘶鸣
+  A.gallop = function () {
+    if (!ready() || !throttle('gallop', 380)) return;
+    if (hasS('gallop')) smp('gallop', { gain: 0.62, pitch: 1.0, pr: 0.04, bus: 'W', dur: 1.35, fade: 0.35 });
+    if (hasS('neigh')) smp('neigh', { gain: 0.46, pitch: 1.06, pr: 0.05, dly: 0.14, pan: rand(-0.3, 0.3), bus: 'W', dur: 0.95, fade: 0.3 });
   };
 
   window.InkAudio = A;

@@ -903,6 +903,7 @@
       this._ultHorses.push(h);
       this.fx.splat(sx, sz, 2.0, PAL.ink, 12);
       this.fx.particles.burst({ x: sx, y: 0.5, z: sz, count: 14, speed: [3, 9], size: [0.5, 1.4], life: [0.3, 0.6], color: [PAL.ink, PAL.inkMid], up: 4, radius: 1.0, gravity: 10 });
+      if (this.audio.gallop) this.audio.gallop();
     },
     updateUltTiebi(dt, t) {
       const p = this.p, f = p.ultFlags, m = this.ultMul(), uc = this.ultCam, O = p.ultOrigin;
