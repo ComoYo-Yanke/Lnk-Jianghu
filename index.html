@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>墨江湖 · 一纸江湖 以墨为剑</title>
+<link rel="stylesheet" href="css/hud.css">
+<link rel="stylesheet" href="css/screens.css">
+</head>
+<body>
+<div id="app">
+  <canvas id="game-canvas" tabindex="0"></canvas>
+
+  <div id="ui">
+    <!-- ================= HUD ================= -->
+    <div id="hud">
+      <div class="hud-left">
+        <div class="seal-big">墨</div>
+        <div class="bars">
+          <div class="bar-row">
+            <span class="bar-label">气血</span>
+            <div class="bar hp"><i id="hp-fill"></i><span id="hp-text">100 / 100</span></div>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label">墨境</span>
+            <div class="bar xp"><i id="xp-fill"></i></div>
+            <span id="level-text">一重</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-top">
+        <div id="act-label">第一幕 · 听雨竹林</div>
+        <div id="layer-label">第 一 / 九 层</div>
+        <div id="wave-label">第一阵</div>
+      </div>
+
+      <div class="hud-right">
+        <div id="combo"><span class="combo-x">连斩</span><b id="combo-num">0</b></div>
+        <div id="score">墨痕 0</div>
+      </div>
+
+      <div id="boss-bar" class="hidden">
+        <div class="boss-head"><span class="boss-epithet" id="boss-epithet"></span><b id="boss-name"></b></div>
+        <div class="bar boss"><i id="boss-fill"></i></div>
+      </div>
+
+      <div class="hud-skills">
+        <div class="skill" id="skill-attack">
+          <div class="skill-icon">斩</div>
+          <div class="skill-cd" id="cd-attack"></div>
+          <div class="skill-key">左键 / J</div>
+          <div class="skill-name">挥墨</div>
+        </div>
+        <div class="skill" id="skill-skill">
+          <div class="skill-icon" id="skill-icon-skill">浪</div>
+          <div class="skill-cd" id="cd-skill"></div>
+          <div class="skill-key">E</div>
+          <div class="skill-name" id="skill-skill-name">墨浪</div>
+        </div>
+        <div class="skill" id="skill-dash">
+          <div class="skill-icon">踏</div>
+          <div class="skill-cd" id="cd-dash"></div>
+          <div class="skill-key">空格 / Shift</div>
+          <div class="skill-name">闪避</div>
+        </div>
+        <div class="skill skill-ult" id="skill-ult">
+          <div class="skill-icon">墨</div>
+          <div class="skill-energy" id="ult-fill"></div>
+          <div class="skill-key">Q</div>
+          <div class="skill-name" id="ult-name">万墨归宗</div>
+        </div>
+      </div>
+
+      <div id="gate-hint" class="hidden"></div>
+      <div id="tip-line">WASD 行走 · 鼠标 转动视角 · 左键/J 四段连斩 · E 墨技 · 空格 闪避(无敌) · Q 万墨归宗 &nbsp;｜&nbsp; 攻击中闪避留墨影 · 闪避后普攻化反击 · 无敌帧内贴身闪避触发「见切」</div>
+      <div id="subtitle"></div>
+    </div>
+
+    <!-- ================= floating layers ================= -->
+    <div id="float-layer"></div>
+    <div id="banner">
+      <div class="banner-small" id="banner-small"></div>
+      <div class="banner-big" id="banner-big"></div>
+      <div class="banner-sub" id="banner-sub"></div>
+    </div>
+    <div id="reticle"><i></i></div>
+    <div id="screen-flash"></div>
+    <div id="stamp"><span id="stamp-text">破</span></div>
+    <!-- ================= 大招电影演出层 ================= -->
+    <div id="ult-cine">
+      <div class="cine-bar top"></div><div class="cine-bar bottom"></div>
+      <div class="cine-title">
+        <div class="cine-kicker">万 墨 归 宗</div>
+        <div class="cine-big" id="cine-big"></div>
+        <div class="cine-seal" id="cine-seal"></div>
+        <div class="cine-poem" id="cine-poem"></div>
+      </div>
+      <svg id="cine-slash" viewBox="0 0 1600 900" preserveAspectRatio="none">
+        <path class="cs s1" d="M -80 690 C 260 560 520 470 900 420 C 1180 384 1420 330 1700 190" />
+        <path class="cs s2" d="M -60 250 C 320 300 700 380 1020 470 C 1260 536 1480 610 1700 740" />
+        <path class="cs s3" d="M 1380 20 C 1260 180 1120 300 930 400" />
+      </svg>
+    </div>
+
+    <!-- ================= TITLE ================= -->
+    <section id="screen-title" class="screen">
+      <div class="title-wash"></div>
+      <div class="title-wrap">
+        <div class="title-watermark">墨</div>
+        <div class="title-kicker">水墨动作 · 三幕江湖</div>
+        <h1 class="game-title"><span>墨</span><i>·</i><span>江</span><span>湖</span></h1>
+        <p class="title-sub">一 纸 江 湖 &nbsp;·&nbsp; 以 墨 为 剑</p>
+        <p class="title-desc">墨染门一夜覆灭，你自焦卷中醒来，<br>忘尽前尘，唯余一柄砚心古兵。择一人，入此江湖。</p>
+        <div class="hero-select" id="hero-select"></div>
+        <div class="hero-desc" id="hero-desc"></div>
+        <div class="title-actions">
+          <button id="btn-start" class="btn-primary">入 江 湖</button>
+          <button id="btn-endless-title" class="btn-ghost hidden">无 尽 墨 渊</button>
+        </div>
+        <div class="title-controls">
+          <span><b>W A S D</b> 行走</span><span><b>鼠标</b> 转动视角</span><span><b>左键 / J</b> 四段连斩</span><span><b>E</b> 墨技</span><span><b>空格</b> 闪避 · 无敌帧</span><span><b>Q</b> 万墨归宗</span>
+          <span class="ctr-note">攻击中闪避 → 留下墨影引爆　·　闪避后普攻 → 闪·反击</span>
+        </div>
+        <div class="title-stats" id="title-stats"></div>
+        <div class="title-tools">
+          <button id="btn-open-codex" class="btn-ghost btn-sm">卷宗 · 成就</button>
+          <button id="btn-fullscreen" class="btn-ghost btn-sm">全屏游玩（F11）</button>
+          <span class="title-fs-hint" id="title-fs-hint">建议全屏游玩 · 按 <b>F11</b> 或点击「全屏游玩」 · 进入江湖时将自动开启全屏</span>
+        </div>
+        <div class="title-best" id="title-best"></div>
+      </div>
+      <div class="title-side">卷 之 一 &nbsp;·&nbsp; 听 雨</div>
+      <div class="title-seal">水<br>墨<br>动<br>作</div>
+    </section>
+
+    <!-- ================= STORY SCROLL ================= -->
+    <section id="screen-story" class="screen hidden">
+      <div class="scroll-card">
+        <div class="scroll-rod"></div>
+        <div class="scroll-inner">
+          <div class="scroll-kicker" id="story-kicker"></div>
+          <h2 class="scroll-title" id="story-title"></h2>
+          <div class="scroll-body" id="story-body"></div>
+          <div class="scroll-foot">
+            <button id="btn-story-next" class="btn-primary">继 续</button>
+            <span class="scroll-hint">空格 / 回车</span>
+          </div>
+        </div>
+        <div class="scroll-rod"></div>
+        <div class="scroll-seal">墨</div>
+      </div>
+    </section>
+
+    <!-- ================= BOON ================= -->
+    <section id="screen-boon" class="screen hidden">
+      <div class="boon-wrap">
+        <div class="boon-kicker">墨 尽 处 &nbsp;·&nbsp; 顿 悟</div>
+        <h2 class="boon-title">择 一 而 修</h2>
+        <div class="boon-cards" id="boon-cards"></div>
+        <div class="boon-hint">点击卷帖，或按 <b>1</b> <b>2</b> <b>3</b> 择之</div>
+      </div>
+    </section>
+
+    <!-- ================= PAUSE ================= -->
+    <section id="screen-pause" class="screen hidden">
+      <div class="panel">
+        <div class="panel-kicker">此 间 暂 歇</div>
+        <h2 class="panel-title">暂 歇</h2>
+        <div class="panel-btns">
+          <button id="btn-resume" class="btn-primary">继 续 行 走</button>
+          <button id="btn-pause-mute" class="btn-ghost">音 律 · 开</button>
+          <button id="btn-pause-restart" class="btn-ghost">重 入 江 湖</button>
+          <button id="btn-pause-menu" class="btn-ghost">回 到 卷 首</button>
+        </div>
+        <div class="panel-keys">
+          W A S D 行走 · 鼠标 转动视角 · 左键 / J 四段连斩 · E 墨技 · 空格 闪避(无敌) · Q 万墨归宗 · Esc 暂歇
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= GAME OVER ================= -->
+    <section id="screen-over" class="screen hidden">
+      <div class="panel panel-over">
+        <div class="panel-kicker" id="over-kicker">墨 尽 人 亡</div>
+        <h2 class="panel-title" id="over-title">墨 尽</h2>
+        <div class="over-stats" id="over-stats"></div>
+        <div class="panel-btns">
+          <button id="btn-over-retry" class="btn-primary">重 入 江 湖</button>
+          <button id="btn-over-menu" class="btn-ghost">回 到 卷 首</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= CODEX / ACHIEVEMENTS ================= -->
+    <section id="screen-codex" class="screen hidden">
+      <div class="panel panel-codex">
+        <div class="panel-kicker">江 湖 卷 宗</div>
+        <h2 class="panel-title">履 历 与 成 就</h2>
+        <div class="codex-stats" id="codex-stats"></div>
+        <div class="ach-grid" id="ach-grid"></div>
+        <div class="reset-zone">
+          <div id="reset-confirm" class="reset-confirm hidden">
+            <span>确定要抹去这段江湖记忆吗？通关层数、成就与墨痕都将归零，此举不可回头。</span>
+            <div class="reset-btns">
+              <button id="btn-reset-yes" class="btn-ghost btn-danger">确认重置</button>
+              <button id="btn-reset-no" class="btn-ghost">再想想</button>
+            </div>
+          </div>
+          <div class="panel-btns codex-btns">
+            <button id="btn-open-reset" class="btn-ghost">重 置 存 档</button>
+            <button id="btn-codex-close" class="btn-primary">合 上 卷 宗</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <div id="ach-toast"><span class="ach-glyph">启</span><div><i>成就达成</i><b>初入江湖</b></div></div>
+
+    <button id="btn-mute" title="音律开关 (M)">音</button>
+  </div>
+</div>
+
+<script src="vendor/three.min.js"></script>
+<script src="js/sfx_data.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/inkfx.js"></script>
+<script src="js/inkfx2.js"></script>
+<script src="js/inkfx3.js"></script>
+<script src="js/models.js"></script>
+  <script src="js/inkbeasts.js"></script>
+<script src="js/bosses.js"></script>
+<script src="js/world.js"></script>
+<script src="js/worldprops.js"></script>
+<script src="js/worldthemes.js"></script>
+<script src="js/post.js"></script>
+<script src="js/data.js"></script>
+<script src="js/game.js"></script>
+<script src="js/combat.js"></script>
+<script src="js/combat2.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/main.js"></script>
+</body>
+</html>

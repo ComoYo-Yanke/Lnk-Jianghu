@@ -1,0 +1,24 @@
+# 依赖与打包产物
+node_modules/
+dist/
+userdata/
+build/icon_*.png
+
+# 临时 / 缓存 / 日志
+.tmp/
+*.log
+npm-debug.log*
+.tmp_*/
+.cache/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+.claude/
+.codex/
+*.lnk
+*.zip

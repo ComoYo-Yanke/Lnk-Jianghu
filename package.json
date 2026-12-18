@@ -1,0 +1,39 @@
+{
+  "name": "mojianghu",
+  "version": "1.0.0",
+  "description": "墨江湖 · 一纸江湖 以墨为剑 — 水墨动作 Roguelite（网页版 + Electron 桌面便携版）",
+  "main": "main.js",
+  "author": "MoJianghu",
+  "license": "MIT",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable",
+    "dist:dir": "electron-builder --win dir"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.mojanghu.game",
+    "productName": "墨江湖",
+    "asar": true,
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": [
+      "main.js",
+      "index.html",
+      "css/**/*",
+      "js/**/*",
+      "vendor/**/*",
+      "assets/**/*"
+    ],
+    "electronLanguages": ["zh-CN", "en-US"],
+    "artifactName": "墨江湖-${version}-便携版.${ext}",
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [{ "target": "portable", "arch": ["x64"] }]
+    }
+  }
+}
